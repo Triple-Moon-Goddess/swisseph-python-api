@@ -26,6 +26,8 @@ COPY ephe/ /app/ephe/
 
 # Copy server code and download script
 COPY server.py .
+COPY historical_time.py .
+COPY data/ /app/data/
 COPY download_asteroids.py .
 
 # Run as an unprivileged user, not root (SOP 56 §2). It owns only the ephemeris folder, which

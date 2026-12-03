@@ -37,6 +37,8 @@ import logging
 import hashlib
 import hmac
 
+from historical_time import resolve_birth_time
+
 # Configure basic logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -288,22 +290,27 @@ def timezone_at(lat: float, lon: float) -> Optional[str]:
         return _TIMEZONE_FINDER.timezone_at(lat=lat, lng=lon)
 
 
+def birth_time_at(year: int, month: int, day: int, hour: int, minute: int, lat: float, lon: float):
+    """The UT moment of a local birth time at a place (historical_time.BirthTime), or None
+    when the place has no time zone (open ocean) or the conversion fails."""
+    tz_name = timezone_at(lat, lon)
+    if not tz_name:
+        return None
+    try:
+        return resolve_birth_time(datetime(year, month, day, hour, minute), lat, lon, tz_name)
+    except Exception as e:
+        print(f"Timezone conversion failed: {e}, using local time as-is")
+        return None
+
+
 def calculate_julian_day(year: int, month: int, day: int, hour: int, minute: int, lat: float = None, lon: float = None):
     """Calculate Julian Day - converts local time to UTC if lat/lon provided"""
     if lat is not None and lon is not None:
-        # Find timezone and convert local time to UTC
-        tz_name = timezone_at(lat, lon)
-
-        if tz_name:
-            try:
-                local_tz = pytz.timezone(tz_name)
-                local_dt = local_tz.localize(datetime(year, month, day, hour, minute))
-                utc_dt = local_dt.astimezone(pytz.utc)
-
-                decimal_hour = utc_dt.hour + utc_dt.minute / 60.0 + utc_dt.second / 3600.0
-                return swe.julday(utc_dt.year, utc_dt.month, utc_dt.day, decimal_hour, swe.GREG_CAL)
-            except Exception as e:
-                print(f"Timezone conversion failed: {e}, using local time as-is")
+        birth_time = birth_time_at(year, month, day, hour, minute, lat, lon)
+        if birth_time:
+            utc_dt = birth_time.utc
+            decimal_hour = utc_dt.hour + utc_dt.minute / 60.0 + utc_dt.second / 3600.0
+            return swe.julday(utc_dt.year, utc_dt.month, utc_dt.day, decimal_hour, swe.GREG_CAL)
 
     # Fallback: treat as UTC or no timezone info
     decimal_hour = hour + minute / 60.0
@@ -534,9 +541,14 @@ def get_chart(request: ChartRequest, api_key: str = Security(verify_api_key)):
                 **houses_data[house_key]
             }
 
+        # How the birth time became UT, and whether a person should check it
+        # (US births before 1967: historical_time.py).
+        birth_time = birth_time_at(request.year, request.month, request.day,
+                                   request.hour, request.min, request.lat, request.lon)
         return {
             "planets": planets,
-            "houses": houses
+            "houses": houses,
+            "birth_time": birth_time.as_dict() if birth_time else None
         }
 
     except Exception as e:
