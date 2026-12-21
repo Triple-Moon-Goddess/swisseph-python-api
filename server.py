@@ -276,6 +276,28 @@ def lon_to_sign_degree(lon: float):
         "full_degree": lon
     }
 
+def true_obliquity(jd: float) -> float:
+    """The true obliquity of the ecliptic at jd, in degrees (Swiss Ephemeris ECL_NUT)."""
+    xx, _ = swe.calc_ut(jd, swe.ECL_NUT)
+    return xx[0]
+
+def body_declination(jd: float, planet_id: int) -> float:
+    """A body's declination at jd, in degrees north (+) or south (-) of the celestial
+    equator, from Swiss Ephemeris' own equatorial position (its ecliptic latitude included)."""
+    xx, _ = swe.calc_ut(jd, planet_id, swe.FLG_SWIEPH | swe.FLG_EQUATORIAL)
+    return xx[1]
+
+def angle_speeds(jd: float, lat: float, lon: float, house_system: str = "placidus") -> Dict[str, float]:
+    """How fast the Ascendant and the MC move along the zodiac at jd, in degrees a day
+    (Swiss Ephemeris houses_ex2), so a planet's aspect to an angle can be read as applying
+    or separating."""
+    _, _, _, ascmc_speed = swe.houses_ex2(jd, lat, lon, HOUSE_SYSTEMS.get(house_system, b"P"))
+    return {"ascendant": ascmc_speed[0], "midheaven": ascmc_speed[1]}
+
+def point_declination(lon: float, obliquity: float) -> float:
+    """The declination of a point on the ecliptic (latitude 0), such as the Ascendant or the MC."""
+    return swe.cotrans((lon, 0.0, 1.0), -obliquity)[1]
+
 # One TimezoneFinder for the process: building it reads its data files (about
 # 0.4 s), so it is built once at import instead of per request. Its lookups
 # seek and read shared file handles, and endpoints run in a thread pool, so
@@ -514,23 +536,30 @@ def get_chart(request: ChartRequest, api_key: str = Security(verify_api_key)):
                     "degree": sign_data["degree"],
                     "speed": speed,
                     "isRetro": "true" if speed < 0 else "false",
-                    "isStationary": "true" if is_stationary(name, speed) else "false"
+                    "isStationary": "true" if is_stationary(name, speed) else "false",
+                    "declination": body_declination(jd, planet_id)
                 }
             except:
                 continue
 
         # Get houses
         houses_data, cusps = calculate_houses_for_jd(jd, request.lat, request.lon, request.house_type)
+        obliquity = true_obliquity(jd)
+        speeds = angle_speeds(jd, request.lat, request.lon, request.house_type)
 
         houses = {}
         houses["ascendant"] = {
             "longitude": houses_data["ascendant"]["longitude"],
             "full_degree": houses_data["ascendant"]["longitude"],
+            "declination": point_declination(houses_data["ascendant"]["longitude"], obliquity),
+            "speed": speeds["ascendant"],
             **houses_data["ascendant"]
         }
         houses["midheaven"] = {
             "longitude": houses_data["midheaven"]["longitude"],
             "full_degree": houses_data["midheaven"]["longitude"],
+            "declination": point_declination(houses_data["midheaven"]["longitude"], obliquity),
+            "speed": speeds["midheaven"],
             **houses_data["midheaven"]
         }
         for i in range(12):
@@ -548,6 +577,8 @@ def get_chart(request: ChartRequest, api_key: str = Security(verify_api_key)):
         return {
             "planets": planets,
             "houses": houses,
+            # The true obliquity at birth: a body whose declination is beyond it is out of bounds.
+            "obliquity": obliquity,
             "birth_time": birth_time.as_dict() if birth_time else None
         }
 
