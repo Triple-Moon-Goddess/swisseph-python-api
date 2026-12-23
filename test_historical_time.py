@@ -130,9 +130,9 @@ expect("Boston, 1880: before standard time", BOSTON, (1880, 7, 15),
        resolved(BOSTON, 1880, 7, 15).utc_offset_minutes, "iana", True)
 
 print("\n5a. 1920-1941: the state's rule from Doane, flagged as thin evidence")
-expect("Omaha, 30 Aug 1930: Nebraska kept standard time", OMAHA, (1930, 8, 30, 15), CST, "state-rule", True)
-omaha = resolved(OMAHA, 1930, 8, 30, 15)
-check("Omaha 3:00 PM CST is 21:00 UT", (omaha.utc.day, omaha.utc.hour) == (30, 21), omaha.utc)
+expect("Omaha, 29 Aug 1930: Nebraska kept standard time", OMAHA, (1930, 8, 29, 15), CST, "state-rule", True)
+omaha = resolved(OMAHA, 1930, 8, 29, 15)
+check("Omaha 3:00 PM CST is 21:00 UT", (omaha.utc.day, omaha.utc.hour) == (29, 21), omaha.utc)
 expect("Omaha, winter 1930: nothing to check", OMAHA, (1930, 1, 15), CST, "state-rule", False)
 expect("Omaha, summer 1936: Central standard, not Chicago's EST", OMAHA, (1936, 7, 15), CST, "state-rule", True)
 expect("Nashville, summer 1930", NASHVILLE, (1930, 7, 15), CST, "state-rule", True)
@@ -208,14 +208,14 @@ else:
     flagged = client.post("/api/chart", json=dict(body, year=1951)).json()["birth_time"]
     check("/api/chart flags a town-by-town year", flagged["check"] is True and flagged["reason"], flagged)
     lat, lon, _zone = OMAHA
-    omaha_body = dict(year=1930, month=8, day=30, hour=15, min=0, lat=lat, lon=lon)
+    omaha_body = dict(year=1930, month=8, day=29, hour=15, min=0, lat=lat, lon=lon)
     omaha_time = client.post("/api/chart", json=omaha_body).json()["birth_time"]
     check("/api/chart: Omaha 1930 on Central standard time, flagged",
           (omaha_time["utc_offset_minutes"], omaha_time["source"], omaha_time["check"])
           == (CST, "state-rule", True), omaha_time)
-    omaha_jd = server.calculate_julian_day(1930, 8, 30, 15, 0, lat, lon)
+    omaha_jd = server.calculate_julian_day(1930, 8, 29, 15, 0, lat, lon)
     check("Omaha 1930 Julian Day is 21:00 UT",
-          abs(omaha_jd - server.swe.julday(1930, 8, 30, 21.0, server.swe.GREG_CAL)) < 1e-9)
+          abs(omaha_jd - server.swe.julday(1930, 8, 29, 21.0, server.swe.GREG_CAL)) < 1e-9)
     ocean = client.post("/api/chart", json=dict(body, lat=0.0, lon=-30.0))
     check("/api/chart still answers where there is no zone", ocean.status_code == 200, ocean.status_code)
 
