@@ -44,6 +44,14 @@ NEW_YORK = (40.7128, -74.0060, "America/New_York")
 WASHINGTON_DC = (38.9072, -77.0369, "America/New_York")
 BOSTON = (42.3601, -71.0589, "America/New_York")
 LONDON = (51.5074, -0.1278, "Europe/London")
+OMAHA = (41.2565, -95.9345, "America/Chicago")
+CHICAGO = (41.8781, -87.6298, "America/Chicago")
+ATLANTA = (33.7490, -84.3880, "America/New_York")
+SALT_LAKE_CITY = (40.7608, -111.8910, "America/Denver")
+MONTGOMERY = (32.3792, -86.3077, "America/Chicago")
+LOUISVILLE = (38.2527, -85.7585, "America/Kentucky/Louisville")
+PHOENIX = (33.4484, -112.0740, "America/Phoenix")
+SEATTLE = (47.6062, -122.3321, "America/Los_Angeles")
 
 PST, PDT, MST, MDT, CST, CDT, EST, EDT = -480, -420, -420, -360, -360, -300, -300, -240
 
@@ -75,7 +83,8 @@ print("\n2. which state a place is in")
 STATES = {
     "WA": SPOKANE, "CA": LOS_ANGELES, "OR": PORTLAND, "TX": DALLAS, "TN": NASHVILLE,
     "WI": MILWAUKEE, "MN": MINNEAPOLIS, "WY": CHEYENNE, "CO": DENVER, "OH": COLUMBUS,
-    "NY": NEW_YORK, "DC": WASHINGTON_DC, "MA": BOSTON,
+    "NY": NEW_YORK, "DC": WASHINGTON_DC, "MA": BOSTON, "NE": OMAHA, "IL": CHICAGO,
+    "GA": ATLANTA, "UT": SALT_LAKE_CITY, "AL": MONTGOMERY, "KY": LOUISVILLE, "AZ": PHOENIX,
 }
 for code, (lat, lon, _zone) in STATES.items():
     check(f"{code}", ht.state_at(lat, lon) == code, ht.state_at(lat, lon))
@@ -116,9 +125,51 @@ expect("Columbus, summer 1955", COLUMBUS, (1955, 7, 15), EDT, "iana", True)
 expect("Columbus, winter 1955: nothing to check", COLUMBUS, (1955, 1, 15), EST, "iana", False)
 expect("Seattle area, summer 1949: IANA has none, towns had it", SPOKANE, (1949, 7, 15), PST, "iana", True)
 expect("Dallas, summer 1966: no direct evidence", DALLAS, (1966, 7, 15), CDT, "iana", True)
-expect("New York, summer 1930: before 1946", NEW_YORK, (1930, 7, 15), EDT, "iana", True)
+expect("New York, summer 1930: towns chose", NEW_YORK, (1930, 7, 15), EDT, "iana", True)
 expect("Boston, 1880: before standard time", BOSTON, (1880, 7, 15),
        resolved(BOSTON, 1880, 7, 15).utc_offset_minutes, "iana", True)
+
+print("\n5a. 1920-1941: the state's rule from Doane, flagged as thin evidence")
+expect("Omaha, 30 Aug 1930: Nebraska kept standard time", OMAHA, (1930, 8, 30, 15), CST, "state-rule", True)
+omaha = resolved(OMAHA, 1930, 8, 30, 15)
+check("Omaha 3:00 PM CST is 21:00 UT", (omaha.utc.day, omaha.utc.hour) == (30, 21), omaha.utc)
+expect("Omaha, winter 1930: nothing to check", OMAHA, (1930, 1, 15), CST, "state-rule", False)
+expect("Omaha, summer 1936: Central standard, not Chicago's EST", OMAHA, (1936, 7, 15), CST, "state-rule", True)
+expect("Nashville, summer 1930", NASHVILLE, (1930, 7, 15), CST, "state-rule", True)
+expect("Atlanta, summer 1930", ATLANTA, (1930, 7, 15), EST, "state-rule", True)
+expect("Washington DC, summer 1930", WASHINGTON_DC, (1930, 7, 15), EST, "state-rule", True)
+expect("Salt Lake City, summer 1920: Denver alone had it", SALT_LAKE_CITY, (1920, 7, 15), MST, "state-rule", True)
+expect("Montgomery, 1 Aug 1941: statewide from 21 July", MONTGOMERY, (1941, 8, 1), CDT, "state-rule", True)
+expect("Montgomery, 1 Jul 1941: not yet", MONTGOMERY, (1941, 7, 1), CST, "state-rule", True)
+expect("Montgomery, 15 Oct 1941: ended 1 October", MONTGOMERY, (1941, 10, 15), CST, "state-rule", True)
+expect("Chicago, summer 1930: towns chose", CHICAGO, (1930, 7, 15), CDT, "iana", True)
+expect("Denver, summer 1920: Denver alone", DENVER, (1920, 7, 15), MDT, "iana", True)
+expect("Atlanta, summer 1939: Atlanta and Albany chose", ATLANTA, (1939, 7, 15), EDT, "iana", True)
+expect("Nashville, summer 1940: Nashville chose", NASHVILLE, (1940, 7, 15), CDT, "iana", True)
+expect("Seattle, summer 1933: towns chose", SEATTLE, (1933, 7, 15), PST, "iana", True)
+expect("Louisville, summer 1930: its own zone is kept", LOUISVILLE, (1930, 7, 15),
+       resolved(LOUISVILLE, 1930, 7, 15).utc_offset_minutes, "iana", True)
+check("Louisville: the reason names its own zone",
+      resolved(LOUISVILLE, 1930, 7, 15).reason == ht.REASON_OWN_ZONE)
+expect("Boston, summer 1930: Massachusetts matched New York", BOSTON, (1930, 7, 15), EDT, "iana", False)
+expect("New York, summer 1920: statewide", NEW_YORK, (1920, 7, 15), EDT, "iana", False)
+expect("Los Angeles, summer 1930: none, like the reference", LOS_ANGELES, (1930, 7, 15), PST, "iana", False)
+expect("Seattle, summer 1934", SEATTLE, (1934, 7, 15), PST, "iana", False)
+expect("Phoenix, summer 1930: no rule", PHOENIX, (1930, 7, 15), MST, "iana", False)
+expect("Omaha, 15 Jan 1942: before War Time", OMAHA, (1942, 1, 15), CST, "iana", False)
+expect("Omaha, 15 Oct 1945: after War Time", OMAHA, (1945, 10, 15), CST, "iana", False)
+expect("Omaha, summer 1919: national daylight time", OMAHA, (1919, 7, 15), CDT, "iana", False)
+
+print("\n5b. the rules table")
+for state, rules in sorted(ht.STATE_RULES.items()):
+    spans = sorted((r.first_year, r.last_year) for r in rules)
+    overlap = any(a[1] >= b[0] for a, b in zip(spans, spans[1:]))
+    check(f"{state}: no two rules cover the same year", not overlap and all(a <= b for a, b in spans), spans)
+check("every 1920-1941 rule lies in 1920-1941",
+      all(1920 <= r.first_year <= r.last_year <= ht.EARLY_RULES_END_YEAR
+          for rules in ht.EARLY_RULES.values() for r in rules))
+check("every 1920-1941 rule is MEDIUM (Doane alone)",
+      all(r.confidence == ht.MEDIUM for rules in ht.EARLY_RULES.values() for r in rules))
 
 print("\n6. left alone")
 expect("New York, summer 1960", NEW_YORK, (1960, 7, 15), EDT, "iana", False)
@@ -156,6 +207,15 @@ else:
     check("every endpoint's Julian Day uses the rule", abs(summer - utc) < 1e-9, summer - utc)
     flagged = client.post("/api/chart", json=dict(body, year=1951)).json()["birth_time"]
     check("/api/chart flags a town-by-town year", flagged["check"] is True and flagged["reason"], flagged)
+    lat, lon, _zone = OMAHA
+    omaha_body = dict(year=1930, month=8, day=30, hour=15, min=0, lat=lat, lon=lon)
+    omaha_time = client.post("/api/chart", json=omaha_body).json()["birth_time"]
+    check("/api/chart: Omaha 1930 on Central standard time, flagged",
+          (omaha_time["utc_offset_minutes"], omaha_time["source"], omaha_time["check"])
+          == (CST, "state-rule", True), omaha_time)
+    omaha_jd = server.calculate_julian_day(1930, 8, 30, 15, 0, lat, lon)
+    check("Omaha 1930 Julian Day is 21:00 UT",
+          abs(omaha_jd - server.swe.julday(1930, 8, 30, 21.0, server.swe.GREG_CAL)) < 1e-9)
     ocean = client.post("/api/chart", json=dict(body, lat=0.0, lon=-30.0))
     check("/api/chart still answers where there is no zone", ocean.status_code == 200, ocean.status_code)
 

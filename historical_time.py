@@ -7,10 +7,13 @@ Denver, Chicago, New York) and applies it to every place in the zone. From
 can come out one hour off: Spokane on 2 Aug 1955 gets Los Angeles's daylight
 time although Washington had banned it (Initiative 181, 1953-1960).
 
+Omaha on 30 Aug 1930 gets Chicago's daylight time although Nebraska kept
+standard time from 1920 to 1941.
+
 resolve_birth_time() keeps the IANA answer everywhere it is reliable and
 replaces it where a state's own rule is known. It also says when the answer
-should be checked by a person: the town chose for itself, the evidence is
-thin, or nobody has researched the year.
+should be checked by a person: the town chose for itself, or the evidence is
+thin.
 
 Sources for the rules: state statutes and ballot measures (Washington
 Initiatives 181 and 210, Oregon's 1952 and 1962 measures, Wis. Stat. 175.09 and
@@ -18,7 +21,8 @@ Initiatives 181 and 210, Oregon's 1952 and 1962 measures, Wis. Stat. 175.09 and
 Committee for Time Uniformity surveys for 1963-1965 printed in the US House
 "Uniform Time" hearings of 1964 and 1966, Associated Press roundups, and
 Doris Chase Doane, "Time Changes in the U.S.A." (1966). HIGH rules rest on the
-first two; MEDIUM rules on the last two.
+first two; MEDIUM rules on the last two. The 1920-1941 rules rest on Doane's
+state-by-state tables alone, so they are all MEDIUM.
 
 No birth data is logged here (test_no_birth_data_in_logs.py).
 """
@@ -48,12 +52,22 @@ WAR_TIME_END = date(1945, 9, 30)
 # Months in which some US place used daylight time in a local-option year.
 DST_SEASON_FIRST_MONTH = 4
 DST_SEASON_LAST_MONTH = 10
+EARLY_RULES_END_YEAR = 1941   # the 1920-1941 rules rest on Doane alone
+# Standard time of each reference city, in minutes. Read from here, not from the zone:
+# Chicago kept Eastern Standard Time for most of 1936, which is not standard time for the
+# rest of the Central zone.
+REFERENCE_STANDARD_MINUTES = {
+    "America/New_York": -300,
+    "America/Chicago": -360,
+    "America/Denver": -420,
+    "America/Los_Angeles": -480,
+}
 ONE_HOUR = timedelta(hours=1)
 CHANGEOVER_HOUR = 2
 
 REASON_LOCAL = "Towns in this state chose daylight time for themselves in this year."
 REASON_THIN = "This state's rule for the year rests on limited evidence."
-REASON_NOT_RESEARCHED = "Local daylight time before 1946 has not been researched."
+REASON_OWN_ZONE = "This place's time zone keeps its own local history; the state's rule may not apply."
 REASON_BEFORE_STANDARD_TIME = "Before standard time (1883) each town kept its own local time."
 
 
@@ -192,6 +206,73 @@ STATE_RULES = {
 }
 
 
+# ── Rules, 1920-1941 ──────────────────────────────────────────────────────────
+# From Doane's state tables ("Daylight (or War) Time Observed" and the local ordinance
+# listings). Every year from 1920 to 1941 New York had daylight time and Chicago had it
+# every year but 1936 (Eastern Standard Time); Denver had it in 1920 and to 22 May 1921;
+# Los Angeles had none. A state-year with no rule matched its reference city.
+
+def _standard_doane(first, last):
+    return _standard(first, last, MEDIUM)
+
+
+EARLY_RULES = {
+    # Pacific zone (reference city Los Angeles, no daylight time): CA, NV, OR matched.
+    "WA": [_local(1933, 1933)],                       # Seattle, Tacoma, Vancouver and others
+    "ID": [_local(1938, 1941)],                       # Shoshone County mining towns
+    # Mountain zone (reference city Denver: 1920, and 1921 to 22 May)
+    "CO": [_local(1920, 1921)],                       # Denver only
+    "MT": [_standard_doane(1920, 1921)],
+    "WY": [_standard_doane(1920, 1921)],
+    "UT": [_standard_doane(1920, 1921)],
+    "NM": [_standard_doane(1920, 1921)],
+    # Central zone (reference city Chicago)
+    "IL": [_local(1920, 1941)],
+    "WI": [_local(1920, 1941)],
+    "MI": [_local(1920, 1941)],
+    "IN": [_local(1920, 1941)],
+    "MN": [_standard_doane(1920, 1941)],
+    "IA": [_standard_doane(1920, 1941)],              # Davenport alone had it
+    "MO": [_standard_doane(1920, 1941)],
+    "KS": [_standard_doane(1920, 1941)],
+    "NE": [_standard_doane(1920, 1941)],
+    "SD": [_standard_doane(1920, 1941)],
+    "ND": [_standard_doane(1920, 1941)],
+    "OK": [_standard_doane(1920, 1941)],
+    "TX": [_standard_doane(1920, 1941)],
+    "AR": [_standard_doane(1920, 1941)],
+    "LA": [_standard_doane(1920, 1941)],
+    "MS": [_standard_doane(1920, 1941)],              # 1941: state offices only
+    "AL": [_standard_doane(1920, 1940),               # Montgomery 1935 only
+           _dates(1941, 1941, fixed(7, 21), fixed(10, 1), MEDIUM)],
+    "TN": [_local(1920, 1921), _standard_doane(1922, 1939), _local(1940, 1940),
+           _standard_doane(1941, 1941)],              # Nashville, Chattanooga
+    "KY": [_standard_doane(1920, 1940), _local(1941, 1941)],
+    # Eastern zone (reference city New York): MA matched every year, NY in 1920.
+    "ME": [_local(1920, 1941)],
+    "NH": [_standard_doane(1920, 1936)],              # statewide from 1937
+    "VT": [_local(1920, 1941)],
+    "RI": [_standard_doane(1920, 1922)],              # statewide from 1923
+    "CT": [_local(1920, 1937)],                       # statewide from 1938
+    "NY": [_local(1921, 1941)],
+    "NJ": [_local(1920, 1941)],
+    "PA": [_local(1920, 1941)],
+    "DE": [_local(1920, 1941)],
+    "MD": [_standard_doane(1920, 1941)],
+    "DC": [_standard_doane(1920, 1921), _local(1922, 1922), _standard_doane(1923, 1941)],
+    "WV": [_local(1920, 1941)],
+    "VA": [_standard_doane(1920, 1941)],
+    "OH": [_local(1920, 1941)],
+    "NC": [_standard_doane(1920, 1941)],              # 1941: state offices only
+    "SC": [_standard_doane(1920, 1941)],              # 1941: state offices only
+    "GA": [_standard_doane(1920, 1937), _local(1938, 1941)],   # Atlanta, Albany from 1938
+    "FL": [_standard_doane(1920, 1941)],
+}
+
+for _state, _rules in EARLY_RULES.items():
+    STATE_RULES[_state] = _rules + STATE_RULES.get(_state, [])
+
+
 # ── Which state a birthplace is in ────────────────────────────────────────────
 
 class _StateBoundaries:
@@ -274,8 +355,14 @@ def _iana(aware: datetime, time_zone: str, check: bool = False, reason: Optional
                      int(aware.utcoffset().total_seconds() // 60), "iana", check, reason if check else None)
 
 
+def _standard_offset(aware: datetime, time_zone: str) -> timedelta:
+    if time_zone in REFERENCE_STANDARD_MINUTES:
+        return timedelta(minutes=REFERENCE_STANDARD_MINUTES[time_zone])
+    return aware.utcoffset() - (aware.dst() or timedelta(0))
+
+
 def _state_rule(aware: datetime, time_zone: str, daylight: bool, check: bool) -> BirthTime:
-    standard_offset = aware.utcoffset() - (aware.dst() or timedelta(0))
+    standard_offset = _standard_offset(aware, time_zone)
     offset = standard_offset + (ONE_HOUR if daylight else timedelta(0))
     utc = (aware.replace(tzinfo=None) - offset).replace(tzinfo=pytz.utc)
     return BirthTime(utc, time_zone, int(offset.total_seconds() // 60), "state-rule",
@@ -301,8 +388,6 @@ def resolve_birth_time(local: datetime, lat: float, lon: float, time_zone: str) 
         return _iana(aware, time_zone, True, REASON_BEFORE_STANDARD_TIME)
     if local.year < FIRST_LOCAL_OPTION_YEAR or WAR_TIME_START <= day <= WAR_TIME_END:
         return _iana(aware, time_zone)
-    if local.year < 1946:
-        return _iana(aware, time_zone, _could_differ(aware, local), REASON_NOT_RESEARCHED)
     return _apply_state_rule(aware, local, lat, lon, time_zone)
 
 
@@ -311,6 +396,10 @@ def _apply_state_rule(aware, local, lat, lon, time_zone) -> BirthTime:
     if rule is None:
         return _iana(aware, time_zone)
     could_differ = _could_differ(aware, local)
+    if local.year <= EARLY_RULES_END_YEAR and time_zone not in REFERENCE_STANDARD_MINUTES:
+        # Zones such as America/Kentucky/Louisville or America/Indiana/* carry their own
+        # researched history for these years: keep it, and ask for a check.
+        return _iana(aware, time_zone, could_differ, REASON_OWN_ZONE)
     if rule.kind == LOCAL:
         return _iana(aware, time_zone, could_differ, REASON_LOCAL)
     check = could_differ and rule.confidence != HIGH
