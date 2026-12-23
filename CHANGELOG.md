@@ -2,6 +2,11 @@
 
 Changes to the `swisseph-api` image and its build. Older changes are in the pull requests and in TMG SOP 57 §5.
 
+## 2026-12-23
+
+- **US births from 18 Nov 1883 to 13 Dec 1901 use standard time, not a city's local mean time.** pytz builds its zones only from 13 Dec 1901 20:45:52 UTC (the 32-bit time limit); for an earlier date every zone answers with its first entry, the reference city's local mean time. So these births were cast 4 to 9 minutes off with no flag: New York −4:56 instead of −5:00, Chicago −5:51 instead of −6:00, Los Angeles −7:53 instead of −8:00 (Denver's −6:59:56 rounded to −7:00 by chance). A Kansas birth in July 1897 at 11:30 PM was read as 05:20:36 UT, not 05:30, which put the Ascendant at 29°56′ Aries instead of 3°31′ Taurus and moved Mercury at 12° Leo from the 4th house to the 5th (found by Lisa against Astro Gold, ACS Atlas, which has 3°31′ Taurus and cusp 5 at 13°16′ Leo; pyswisseph at 05:30 UT gives the same to the minute). `resolve_birth_time` now gives a reference zone its fixed standard offset (`REFERENCE_STANDARD_MINUTES`) when pytz has no record yet, source `standard-time`, no flag (no daylight time existed then). Any other US zone (America/Detroit, America/Indiana/* and the like) keeps the IANA answer with a check flag, "The time zone records for this place start in 1901; check the time used." Births before 18 Nov 1883 are unchanged (flagged); births from 14 Dec 1901 on are unchanged.
+  - **Tests.** `test_historical_time.py` section 5a2: Atchison 1897, New York 1890, Los Angeles and Denver 1895 on standard time; the day after standard time began and the last day before pytz's record; the first day of the record and 1910 unchanged; Detroit 1897 flagged with its reason; 1880 still flagged; 22:45 CST is 04:45 UT the next day; and in the image `/api/chart` and `calculate_julian_day` for Atchison 1897, and its Ascendant is the one cast at 04:45 UT. None is a person's birth. Against the code before this change 8 cases fail before the run stops on the new reason.
+
 ## 2026-12-22
 
 - **Test fixture moved off a real birth.** The Omaha 1930 cases in `test_historical_time.py` used a date and time that are a known person's birth; they now use the day before, as the file says none of its fixtures is a person's birth data. Tests only; the serving image is unchanged (tests are not copied into it).

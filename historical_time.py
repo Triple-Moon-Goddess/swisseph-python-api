@@ -63,12 +63,19 @@ REFERENCE_STANDARD_MINUTES = {
     "America/Los_Angeles": -480,
 }
 ONE_HOUR = timedelta(hours=1)
+# pytz builds its zones from 13 Dec 1901 20:45:52 UTC on (the 32-bit time limit). Before that
+# every zone answers with its first entry, the reference city's local mean time ("LMT"):
+# New York -4:56, Chicago -5:51, Los Angeles -7:53. From standard time (18 Nov 1883) to then a
+# reference zone is on its fixed standard time (no daylight time existed); any other US zone
+# keeps the IANA answer, flagged.
+NO_ZONE_RECORD_NAME = "LMT"
 CHANGEOVER_HOUR = 2
 
 REASON_LOCAL = "Towns in this state chose daylight time for themselves in this year."
 REASON_THIN = "This state's rule for the year rests on limited evidence."
 REASON_OWN_ZONE = "This place's time zone keeps its own local history; the state's rule may not apply."
 REASON_BEFORE_STANDARD_TIME = "Before standard time (1883) each town kept its own local time."
+REASON_NO_ZONE_RECORD = "The time zone records for this place start in 1901; check the time used."
 
 
 class Rule(NamedTuple):
@@ -84,7 +91,7 @@ class BirthTime(NamedTuple):
     utc: datetime
     time_zone: str
     utc_offset_minutes: int
-    source: str             # "iana" or "state-rule"
+    source: str             # "iana", "state-rule" or "standard-time"
     check: bool
     reason: Optional[str]
 
@@ -369,6 +376,15 @@ def _state_rule(aware: datetime, time_zone: str, daylight: bool, check: bool) ->
                      check, REASON_THIN if check else None)
 
 
+def _before_zone_record(aware: datetime, time_zone: str) -> BirthTime:
+    """A birth after standard time began that pytz's zone data does not yet reach."""
+    if time_zone not in REFERENCE_STANDARD_MINUTES:
+        return _iana(aware, time_zone, True, REASON_NO_ZONE_RECORD)
+    offset = timedelta(minutes=REFERENCE_STANDARD_MINUTES[time_zone])
+    utc = (aware.replace(tzinfo=None) - offset).replace(tzinfo=pytz.utc)
+    return BirthTime(utc, time_zone, int(offset.total_seconds() // 60), "standard-time", False, None)
+
+
 def _iana_applies_daylight(aware: datetime) -> bool:
     return bool(aware.dst())
 
@@ -386,6 +402,8 @@ def resolve_birth_time(local: datetime, lat: float, lon: float, time_zone: str) 
     day = local.date()
     if day < STANDARD_TIME_START:
         return _iana(aware, time_zone, True, REASON_BEFORE_STANDARD_TIME)
+    if aware.tzname() == NO_ZONE_RECORD_NAME:
+        return _before_zone_record(aware, time_zone)
     if local.year < FIRST_LOCAL_OPTION_YEAR or WAR_TIME_START <= day <= WAR_TIME_END:
         return _iana(aware, time_zone)
     return _apply_state_rule(aware, local, lat, lon, time_zone)
