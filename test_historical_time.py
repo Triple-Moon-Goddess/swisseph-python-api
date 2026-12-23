@@ -51,6 +51,8 @@ SALT_LAKE_CITY = (40.7608, -111.8910, "America/Denver")
 MONTGOMERY = (32.3792, -86.3077, "America/Chicago")
 LOUISVILLE = (38.2527, -85.7585, "America/Kentucky/Louisville")
 PHOENIX = (33.4484, -112.0740, "America/Phoenix")
+ATCHISON = (39.5633, -95.1213, "America/Chicago")
+DETROIT = (42.3314, -83.0458, "America/Detroit")
 SEATTLE = (47.6062, -122.3321, "America/Los_Angeles")
 
 PST, PDT, MST, MDT, CST, CDT, EST, EDT = -480, -420, -420, -360, -360, -300, -300, -240
@@ -160,6 +162,25 @@ expect("Omaha, 15 Jan 1942: before War Time", OMAHA, (1942, 1, 15), CST, "iana",
 expect("Omaha, 15 Oct 1945: after War Time", OMAHA, (1945, 10, 15), CST, "iana", False)
 expect("Omaha, summer 1919: national daylight time", OMAHA, (1919, 7, 15), CDT, "iana", False)
 
+print("\n5a2. 1883 to 1901: before pytz's zone records")
+expect("Atchison, summer 1897: Central standard time", ATCHISON, (1897, 7, 15), CST, "standard-time", False)
+expect("New York, winter 1890: Eastern standard time", NEW_YORK, (1890, 1, 15), EST, "standard-time", False)
+expect("Los Angeles, summer 1895: Pacific standard time", LOS_ANGELES, (1895, 7, 15), PST, "standard-time", False)
+expect("Denver, summer 1895: Mountain standard time", DENVER, (1895, 7, 15), MST, "standard-time", False)
+expect("Chicago, 19 Nov 1883: the day after standard time", CHICAGO, (1883, 11, 19), CST, "standard-time", False)
+expect("Chicago, 13 Dec 1901 noon: last day before the records", CHICAGO, (1901, 12, 13), CST, "standard-time", False)
+expect("Chicago, 15 Dec 1901: the zone's own record", CHICAGO, (1901, 12, 15), CST, "iana", False)
+expect("Chicago, summer 1910", CHICAGO, (1910, 7, 15), CST, "iana", False)
+detroit = resolved(DETROIT, 1897, 7, 15)
+expect("Detroit, summer 1897: its own zone, flagged", DETROIT, (1897, 7, 15),
+       detroit.utc_offset_minutes, "iana", True)
+check("Detroit 1897: the reason says the records start in 1901", detroit.reason == ht.REASON_NO_ZONE_RECORD)
+expect("Chicago, summer 1880: before standard time, flagged", CHICAGO, (1880, 7, 15),
+       resolved(CHICAGO, 1880, 7, 15).utc_offset_minutes, "iana", True)
+late_1897 = ht.resolve_birth_time(datetime(1897, 7, 15, 22, 45), *ATCHISON)
+check("Atchison 22:45 CST 1897 is 04:45 UT next day",
+      (late_1897.utc.day, late_1897.utc.hour, late_1897.utc.minute) == (16, 4, 45), late_1897.utc)
+
 print("\n5b. the rules table")
 for state, rules in sorted(ht.STATE_RULES.items()):
     spans = sorted((r.first_year, r.last_year) for r in rules)
@@ -216,6 +237,21 @@ else:
     omaha_jd = server.calculate_julian_day(1930, 8, 29, 15, 0, lat, lon)
     check("Omaha 1930 Julian Day is 21:00 UT",
           abs(omaha_jd - server.swe.julday(1930, 8, 29, 21.0, server.swe.GREG_CAL)) < 1e-9)
+    lat, lon, _zone = ATCHISON
+    early = client.post("/api/chart", json=dict(year=1897, month=7, day=15, hour=22, min=45,
+                                                 lat=lat, lon=lon)).json()
+    check("/api/chart: Atchison 1897 on Central standard time",
+          (early["birth_time"]["utc_offset_minutes"], early["birth_time"]["source"])
+          == (CST, "standard-time"), early["birth_time"])
+    early_jd = server.calculate_julian_day(1897, 7, 15, 22, 45, lat, lon)
+    check("Atchison 1897 Julian Day is 04:45 UT",
+          abs(early_jd - server.swe.julday(1897, 7, 16, 4.75, server.swe.GREG_CAL)) < 1e-9)
+    _cusps, angles = server.swe.houses(server.swe.julday(1897, 7, 16, 4.75, server.swe.GREG_CAL),
+                                       lat, lon, b"P")
+    check("Atchison 1897 Ascendant is the one cast at 04:45 UT",
+          abs(early["houses"]["ascendant"]["longitude"] - angles[0]) < 1e-6
+          if isinstance(early.get("houses", {}).get("ascendant"), dict) else False,
+          early.get("houses", {}).get("ascendant"))
     ocean = client.post("/api/chart", json=dict(body, lat=0.0, lon=-30.0))
     check("/api/chart still answers where there is no zone", ocean.status_code == 200, ocean.status_code)
 
