@@ -51,6 +51,7 @@ scripts/image.sh push <tag> triple-moon-goddess-dev    # under the one-hour push
 - `POST /api/returns` - Planetary return cycles + return/transit charts
 - `POST /api/monthly-transits` - Next new/full moon + next sign ingress per body (chart-free)
 - `POST /api/annual-transits` - One chart's transit year: Sun–angle conjunctions, eclipses, retrograde periods, outer-planet sign changes (natal houses)
+- `POST /api/offset-crossings` - Exact instants, in the days after a birth, at which a body stands a given number of degrees ahead of another body or a fixed longitude (limits: 400 days, 200 pairs, 8 offsets a pair)
 - `POST /api/lifetime-returns` - Every exact return of each body from birth (Mercury → Uranus, Moon excluded) plus Uranus opposition passes, dates only
 
 Every endpoint except the health check requires the `X-API-Key` header when `API_KEY` is set. With `AUTH_MODE=cloud-run-iam` and no `API_KEY`, Cloud Run IAM (an identity token from an account holding `roles/run.invoker`) is the only gate. With neither set, the server refuses to start.
