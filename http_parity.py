@@ -55,6 +55,9 @@ def requests(natal):
         ("/api/monthly-transits", dict(start_instant="2026-10-01T07:00:00")),
         ("/api/annual-transits", dict(BIRTH, start_instant="2026-09-13T07:00:00", sun_targets={"sun": natal["sun"]})),
         ("/api/lifetime-returns", dict(BIRTH, natal_positions=natal)),
+        ("/api/offset-crossings", dict(BIRTH, days=90, pairs=[
+            dict(key="phase", body="moon", from_body="sun", offsets=[135, 180]),
+            dict(key="saturn-asc", body="saturn", from_longitude=natal["sun"], offsets=[90, 270])])),
     ]
 
 

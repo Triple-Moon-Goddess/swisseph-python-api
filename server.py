@@ -1592,17 +1592,16 @@ def signed_offset(jd: float, planet_id: int, target_lon: float) -> float:
     return wrap180(get_transit_lon(jd, planet_id) - target_lon)
 
 
-def bisect_signed_crossing(j1: float, j2: float, planet_id: int, target_lon: float,
-                           tol: float = 1e-5) -> float:
-    """Refine a signed zero-crossing of (body longitude − target) bracketed by
-    [j1, j2]. The bracket never spans the antipode (callers reject wrap jumps),
-    so the offset is continuous and plain bisection converges. tol 1e-5 days
-    ~= 1 second."""
-    f1 = signed_offset(j1, planet_id, target_lon)
+def bisect_offset_crossing(j1: float, j2: float, offset, tol: float = 1e-5) -> float:
+    """Refine a signed zero-crossing of `offset` (a function of the Julian Day
+    giving a wrapped angular offset) bracketed by [j1, j2]. The bracket never
+    spans the antipode (callers reject wrap jumps), so the offset is continuous
+    and plain bisection converges. tol 1e-5 days ~= 1 second."""
+    f1 = offset(j1)
     a, b = j1, j2
     for _ in range(60):
         m = (a + b) / 2.0
-        fm = signed_offset(m, planet_id, target_lon)
+        fm = offset(m)
         if abs(fm) < 1e-7 or (b - a) < tol:
             return m
         if f1 * fm <= 0:
@@ -1611,6 +1610,12 @@ def bisect_signed_crossing(j1: float, j2: float, planet_id: int, target_lon: flo
             a = m
             f1 = fm
     return (a + b) / 2.0
+
+
+def is_offset_crossing(f1: float, f2: float) -> bool:
+    """Whether a wrapped offset passed through zero between two samples. A jump
+    through the antipode (|f1 - f2| > 180) is the wrap artifact, not a crossing."""
+    return abs(f1 - f2) < 180.0 and f1 * f2 <= 0.0 and (f1 != 0.0 or f2 != 0.0)
 
 
 # A crossing only counts as a RETURN once the body has genuinely departed its
@@ -1643,8 +1648,8 @@ def find_return_crossings(planet_id: int, target_lon: float,
         f2 = signed_offset(jd2, planet_id, target_lon)
         if not departed and min(abs(f1), abs(f2)) >= RETURN_DEPARTURE_DEG:
             departed = True
-        if departed and abs(f1 - f2) < 180.0 and f1 * f2 <= 0.0 and (f1 != 0.0 or f2 != 0.0):
-            root = bisect_signed_crossing(jd, jd2, planet_id, target_lon)
+        if departed and is_offset_crossing(f1, f2):
+            root = bisect_offset_crossing(jd, jd2, lambda j: signed_offset(j, planet_id, target_lon))
             if not crossings or abs(root - crossings[-1]) > 1e-3:
                 crossings.append(root)
         jd, f1 = jd2, f2
@@ -2580,6 +2585,131 @@ def get_annual_transits(request: AnnualTransitsRequest, api_key: str = Security(
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error calculating annual transits: {str(e)}")
+
+
+# ── Offset crossings ──────────────────────────────────────────────────────────
+# The exact instants, in the days after a birth, at which a moving body stands a
+# given number of degrees ahead of another moving body or of a fixed longitude.
+# Built for the TMG secondary progression report: an exact aspect between two
+# progressed bodies or from a progressed body to a natal point, and the start of
+# each progressed lunar phase (Moon ahead of Sun by 45, 90, 135 ... degrees). The
+# day-for-a-year conversion to life dates is the caller's.
+
+OFFSET_CROSSINGS_DAYS_MAX = 400  # a birth in 1800 to a "today" in 2200, one day per year of life
+OFFSET_CROSSINGS_PAIRS_MAX = 200  # 45 body pairs measured three ways and 20 body-angle pairs is 155
+OFFSET_CROSSINGS_OFFSETS_MAX = 8  # the eight lunar phases
+
+
+class OffsetPair(BaseModel):
+    """`body` measured from `from_body` (moving) or `from_longitude` (fixed)."""
+    key: str
+    body: str
+    from_body: Optional[str] = None
+    from_longitude: Optional[float] = None
+    offsets: List[float]  # degrees ahead, in [0, 360): a sextile is 60 and 300
+
+    @field_validator('offsets')
+    @classmethod
+    def validate_offsets(cls, v):
+        if not 1 <= len(v) <= OFFSET_CROSSINGS_OFFSETS_MAX:
+            raise ValueError(f'offsets must hold 1 to {OFFSET_CROSSINGS_OFFSETS_MAX} values')
+        if any(not 0 <= offset < 360 for offset in v):
+            raise ValueError('offsets must be from 0 up to but not including 360')
+        return v
+
+    @field_validator('from_longitude')
+    @classmethod
+    def validate_from_longitude(cls, v):
+        if v is not None and not 0 <= v <= 360:
+            raise ValueError('from_longitude must be between 0 and 360')
+        return v
+
+    @model_validator(mode='after')
+    def validate_measured_from(self):
+        if (self.from_body is None) == (self.from_longitude is None):
+            raise ValueError('give exactly one of from_body and from_longitude')
+        unknown = [b for b in (self.body, self.from_body) if b is not None and b not in INGRESS_PLANET_IDS]
+        if unknown:
+            raise ValueError(f"Known bodies are {sorted(INGRESS_PLANET_IDS)}; unknown: {unknown}")
+        if self.body == self.from_body:
+            raise ValueError('body and from_body must differ')
+        return self
+
+
+class OffsetCrossingsRequest(NatalChartRequest):
+    days: float  # how far past the birth instant to search
+    pairs: List[OffsetPair]
+
+    @field_validator('days')
+    @classmethod
+    def validate_days(cls, v):
+        if not 0 < v <= OFFSET_CROSSINGS_DAYS_MAX:
+            raise ValueError(f'days must be above 0 and at most {OFFSET_CROSSINGS_DAYS_MAX}')
+        return v
+
+    @field_validator('pairs')
+    @classmethod
+    def validate_pairs(cls, v):
+        if not 1 <= len(v) <= OFFSET_CROSSINGS_PAIRS_MAX:
+            raise ValueError(f'pairs must hold 1 to {OFFSET_CROSSINGS_PAIRS_MAX} entries')
+        if len({pair.key for pair in v}) != len(v):
+            raise ValueError('every pair needs its own key')
+        return v
+
+
+def pair_offset(jd: float, pair: OffsetPair, degrees_ahead: float) -> float:
+    """Signed distance of the pair from standing exactly `degrees_ahead` apart."""
+    reference = (get_transit_lon(jd, INGRESS_PLANET_IDS[pair.from_body])
+                 if pair.from_body is not None else pair.from_longitude)
+    return signed_offset(jd, INGRESS_PLANET_IDS[pair.body], reference + degrees_ahead)
+
+
+def find_offset_crossings(offset, start_jd: float, end_jd: float, step: float) -> list:
+    """Every instant in [start_jd, end_jd] at which `offset` passes through zero."""
+    crossings = []
+    jd, f1 = start_jd, offset(start_jd)
+    while jd < end_jd:
+        jd_next = min(jd + step, end_jd)
+        f2 = offset(jd_next)
+        if is_offset_crossing(f1, f2):
+            root = bisect_offset_crossing(jd, jd_next, offset)
+            if not crossings or root - crossings[-1] > 1e-3:
+                crossings.append(root)
+        jd, f1 = jd_next, f2
+    return crossings
+
+
+def pair_crossings(pair: OffsetPair, start_jd: float, end_jd: float) -> list:
+    """The pair's crossings of each of its offsets, in time order."""
+    step = min(INGRESS_STEP_DAYS[b] for b in (pair.body, pair.from_body) if b is not None)
+    found = [{"offset": degrees, "jd": round(jd, 6)}
+             for degrees in pair.offsets
+             for jd in find_offset_crossings(lambda j: pair_offset(j, pair, degrees), start_jd, end_jd, step)]
+    return sorted(found, key=lambda crossing: crossing["jd"])
+
+
+@app.post("/api/offset-crossings")
+def get_offset_crossings(request: OffsetCrossingsRequest, api_key: str = Security(verify_api_key)):
+    """Exact instants each pair stands at its offsets, from birth to `days` after
+    it. `birth_ut` and `birth_jd` are the birth instant every `jd` counts from."""
+    logger.info(f"Offset crossings requested for {len(request.pairs)} pairs")  # no birth data in logs
+    try:
+        birth = birth_time_at(request.birth_year, request.birth_month, request.birth_day,
+                              request.birth_hour, request.birth_min, request.lat, request.lon)
+        if birth is None:
+            raise HTTPException(status_code=422, detail="The birth time could not be converted to UT for this place")
+        birth_jd = calculate_julian_day(request.birth_year, request.birth_month, request.birth_day,
+                                        request.birth_hour, request.birth_min, request.lat, request.lon)
+        return {
+            "birth_ut": birth.utc.replace(tzinfo=None, microsecond=0).isoformat(),
+            "birth_jd": round(birth_jd, 6),
+            "crossings": {pair.key: pair_crossings(pair, birth_jd, birth_jd + request.days)
+                          for pair in request.pairs},
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error calculating offset crossings: {str(e)}")
 
 
 if __name__ == "__main__":
