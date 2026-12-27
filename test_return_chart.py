@@ -32,9 +32,9 @@ def iso_jd(iso: str) -> float:
     return swe.julday(y, m, d, hh + mm / 60.0 + ss / 3600.0, swe.GREG_CAL)
 
 
-def run(body, mode, anchor):
+def run(body, mode, anchor, **options):
     request = server.ReturnChartRequest(
-        **FIXTURE_BIRTH, anchor_instant=anchor, body=body, period_mode=mode, natal_positions=NATAL,
+        **FIXTURE_BIRTH, anchor_instant=anchor, body=body, period_mode=mode, natal_positions=NATAL, **options,
     )
     return server.get_return_chart(request, "test")
 
@@ -164,6 +164,54 @@ def main():
     out = server.get_return_chart(request, "test")
     check("noon New York (EDT) is 16:00 UT",
           abs(iso_jd(out["anchor_ut"]) - swe.julday(2026, 10, 11, 16.0, swe.GREG_CAL)) < 2 / 86400.0, out["anchor_ut"])
+
+    print("Node and place of the return chart")
+    anchor = "2026-10-11T19:00:00"
+    away = dict(return_lat=51.5074, return_lon=-0.1278)
+    plain = run("sun", "current", anchor)
+    moment = iso_jd(plain["return"]["moment"])
+    check("nothing asked for: True Node, birthplace zone",
+          "true_node" in plain["chart"]["planets"] and "mean_node" not in plain["chart"]["planets"]
+          and plain["return_time_zone"] == plain["time_zone"] == "America/New_York")
+    check("naming the defaults changes nothing",
+          run("sun", "current", anchor, node="true_node", return_lat=40.7128, return_lon=-74.0060) == plain)
+    mean = run("sun", "current", anchor, node="mean_node")
+    planets = mean["chart"]["planets"]
+    expected = swe.calc_ut(moment, swe.MEAN_NODE, swe.FLG_SWIEPH)[0][0]
+    check("the mean node is Swiss Ephemeris' mean node at the return",
+          server.angle_separation(planets["mean_node"]["longitude"], expected) < 0.001 and "true_node" not in planets)
+    check("the mean and true nodes differ",
+          server.angle_separation(planets["mean_node"]["longitude"], plain["chart"]["planets"]["true_node"]["longitude"]) > 0.01)
+    check("the South Node is opposite the node asked for",
+          abs(server.angle_separation(planets["south_node"]["longitude"], planets["mean_node"]["longitude"]) - 180) < 0.001)
+    check("the natal chart stays on the True Node, unchanged", mean["natal"] == plain["natal"])
+    check("the node moves no planet",
+          all(planets[b] == plain["chart"]["planets"][b] for b in server.INGRESS_PLANET_IDS))
+    for body, mode in [(b, "current") for b in ("moon", "mercury", "venus", "sun", "mars", "jupiter", "saturn")] + [("uranus", "first")]:
+        home, there = run(body, mode, anchor), run(body, mode, anchor, **away)
+        houses, _ = server.calculate_houses_for_jd(iso_jd(there["return"]["moment"]), 51.5074, -0.1278, "placidus")
+        check(f"{body}: angles and houses cast for the other place",
+              server.angle_separation(there["chart"]["angles"]["ascendant"]["longitude"], houses["ascendant"]["longitude"]) < 0.02
+              and server.angle_separation(there["chart"]["houses"]["house5"]["longitude"], houses["house5"]["longitude"]) < 0.02
+              and there["chart"]["angles"]["ascendant"]["longitude"] != home["chart"]["angles"]["ascendant"]["longitude"])
+        check(f"{body}: same moment, period, longitudes, natal chart and aspect windows",
+              all(there[k] == home[k] for k in ("return", "period", "natal", "self_windows", "time_zone"))
+              and all(there["chart"]["planets"][b]["longitude"] == home["chart"]["planets"][b]["longitude"] for b in server.INGRESS_PLANET_IDS))
+    check("the place's zone is returned beside the birthplace's",
+          (there["return_time_zone"], there["time_zone"]) == ("Europe/London", "America/New_York"))
+    local = run("sun", "current", "2026-10-11T12:00:00", anchor_local=True, **away)
+    check("a local anchor is read at the return's place: noon London (BST) is 11:00 UT",
+          abs(iso_jd(local["anchor_ut"]) - swe.julday(2026, 10, 11, 11.0, swe.GREG_CAL)) < 2 / 86400.0, local["anchor_ut"])
+    for name, bad in {
+        "an unknown node": dict(node="lilith"), "a latitude with no longitude": dict(return_lat=51.5),
+        "a longitude with no latitude": dict(return_lon=1.0), "a latitude out of range": dict(return_lat=91.0, return_lon=0.0),
+        "a longitude out of range": dict(return_lat=0.0, return_lon=181.0),
+    }.items():
+        try:
+            run("sun", "current", anchor, **bad)
+            check(f"{name} is refused", False)
+        except ValueError:
+            check(f"{name} is refused", True)
 
     if failures:
         print(f"\n{len(failures)} return-chart check(s) FAILED: {failures}")

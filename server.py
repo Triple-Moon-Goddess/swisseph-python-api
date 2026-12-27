@@ -1483,6 +1483,9 @@ RETURN_SELF_ASPECTS_DEFAULT = {
 # Node (the report's North Node; South is its antipode, derived by the app).
 RETURN_CHART_BODY_IDS = dict(INGRESS_PLANET_IDS, true_node=swe.TRUE_NODE)
 
+# The lunar node a return chart may be cast with. The natal chart is always on the True Node.
+RETURN_CHART_NODE_IDS = {"true_node": swe.TRUE_NODE, "mean_node": swe.MEAN_NODE}
+
 
 def validate_longitude_map(v: Dict[str, float]) -> Dict[str, float]:
     """A body → ecliptic longitude map, every value in [0, 360]."""
@@ -1891,7 +1894,8 @@ def get_returns(request: ReturnsRequest, api_key: str = Security(verify_api_key)
 # One return of one body, for the TMG Return Chart report (admin Astrology
 # Reports tab; Lisa's spec of 2026-10-11, Cycles of Life pp. 252–255): the
 # return moment and the period it governs, the return chart at that moment
-# (birth location — the caller's house_type, Placidus for the report), the
+# (birth location unless the caller names another — the caller's house_type,
+# Placidus for the report; True Node unless the caller asks for the mean), the
 # natal chart for the biwheel, and the return planet's aspects to its OWN natal
 # position through the period: every in-orb window with its enter / exit
 # instants and every exact hit inside it.
@@ -1930,6 +1934,12 @@ class ReturnChartRequest(NatalChartRequest):
     natal_positions: Dict[str, float]
     aspects: Optional[Dict[str, float]] = None
     orb: float = RETURN_CHART_ORB_DEFAULT
+    # The node on the return chart; its key in the response is this name.
+    node: str = "true_node"
+    # Where the return chart is cast (its angles and houses) and the zone
+    # anchor_local is read in. Both or neither; absent, the birthplace.
+    return_lat: Optional[float] = None
+    return_lon: Optional[float] = None
 
     @field_validator('anchor_instant')
     @classmethod
@@ -1975,6 +1985,36 @@ class ReturnChartRequest(NatalChartRequest):
         if v <= 0 or v > 15:
             raise ValueError('orb must be in (0, 15]')
         return v
+
+    @field_validator('node')
+    @classmethod
+    def validate_rc_node(cls, v):
+        if v not in RETURN_CHART_NODE_IDS:
+            raise ValueError(f"node must be one of {sorted(RETURN_CHART_NODE_IDS)}")
+        return v
+
+    @field_validator('return_lat')
+    @classmethod
+    def validate_rc_return_lat(cls, v):
+        return v if v is None else validate_latitude(v)
+
+    @field_validator('return_lon')
+    @classmethod
+    def validate_rc_return_lon(cls, v):
+        return v if v is None else validate_longitude(v)
+
+    @model_validator(mode='after')
+    def validate_rc_return_place(self):
+        if (self.return_lat is None) != (self.return_lon is None):
+            raise ValueError('return_lat and return_lon go together')
+        return self
+
+    @property
+    def return_place(self) -> tuple:
+        """(lat, lon) the return chart is cast for: the one asked for, else the birthplace."""
+        if self.return_lat is None:
+            return self.lat, self.lon
+        return self.return_lat, self.return_lon
 
 
 def return_chart_period(request, planet_id: int, target_lon: float, anchor_jd: float, birth_jd: float) -> dict:
@@ -2032,15 +2072,16 @@ def exact_hits_in(planet_id: int, natal_lon: float, angle: float, lo: float, hi:
 
 @app.post("/api/return-chart")
 def get_return_chart(request: ReturnChartRequest, api_key: str = Security(verify_api_key)):
-    """One body's return: moment, period, the return chart (birth location),
+    """One body's return: moment, period, the return chart (birth location, or return_lat/return_lon),
     the natal chart for the biwheel, and the return planet's aspect windows to
     its own natal position through the period. Times are UT ISO strings."""
     logger.info(f"Return chart requested for {request.body} ({request.period_mode})")
     try:
         anchor_dt = datetime.fromisoformat(request.anchor_instant)
+        return_lat, return_lon = request.return_place
         if request.anchor_local:
             anchor_jd = calculate_julian_day(anchor_dt.year, anchor_dt.month, anchor_dt.day,
-                                             anchor_dt.hour, anchor_dt.minute, request.lat, request.lon)
+                                             anchor_dt.hour, anchor_dt.minute, return_lat, return_lon)
         else:
             anchor_jd = swe.julday(
                 anchor_dt.year, anchor_dt.month, anchor_dt.day,
@@ -2065,14 +2106,15 @@ def get_return_chart(request: ReturnChartRequest, api_key: str = Security(verify
 
         natal_houses, natal_cusps = calculate_houses_for_jd(birth_jd, request.lat, request.lon, request.house_type)
         return_houses, return_cusps = calculate_houses_for_jd(
-            period["moment"], request.lat, request.lon, request.house_type)
+            period["moment"], return_lat, return_lon, request.house_type)
         wheels = {"return": return_cusps, "natal": natal_cusps}
 
         planets = {}
-        for chart_body, chart_pid in RETURN_CHART_BODY_IDS.items():
+        return_body_ids = dict(INGRESS_PLANET_IDS, **{request.node: RETURN_CHART_NODE_IDS[request.node]})
+        for chart_body, chart_pid in return_body_ids.items():
             lon, speed = returns_body_state(period["moment"], chart_pid)
             planets[chart_body] = returns_placement(lon, speed, wheels)
-        node = planets["true_node"]
+        node = planets[request.node]
         planets["south_node"] = returns_placement((node["longitude"] + 180.0) % 360.0, node["speed"], wheels)
 
         # The natal chart for the biwheel's inner ring: every body at the birth
@@ -2136,6 +2178,8 @@ def get_return_chart(request: ReturnChartRequest, api_key: str = Security(verify
             # The birthplace's IANA zone (the same lookup that turns the birth
             # time into UT): the report prints every date in birthplace time.
             "time_zone": timezone_at(request.lat, request.lon) or "UTC",
+            # The same for the place the return chart is cast for.
+            "return_time_zone": timezone_at(return_lat, return_lon) or "UTC",
             "return": {
                 "moment": jd_to_iso(period["moment"]),
                 "passes": [jd_to_iso(jd) for jd in period["passes"]],
