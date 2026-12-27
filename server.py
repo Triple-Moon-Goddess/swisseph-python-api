@@ -2691,7 +2691,8 @@ def pair_crossings(pair: OffsetPair, start_jd: float, end_jd: float) -> list:
 @app.post("/api/offset-crossings")
 def get_offset_crossings(request: OffsetCrossingsRequest, api_key: str = Security(verify_api_key)):
     """Exact instants each pair stands at its offsets, from birth to `days` after
-    it. `birth_ut` and `birth_jd` are the birth instant every `jd` counts from."""
+    it. `birth_ut` and `birth_jd` are the birth instant every `jd` counts from;
+    `time_zone` is the birthplace's IANA zone, as /api/return-chart gives it."""
     logger.info(f"Offset crossings requested for {len(request.pairs)} pairs")  # no birth data in logs
     try:
         birth = birth_time_at(request.birth_year, request.birth_month, request.birth_day,
@@ -2703,6 +2704,7 @@ def get_offset_crossings(request: OffsetCrossingsRequest, api_key: str = Securit
         return {
             "birth_ut": birth.utc.replace(tzinfo=None, microsecond=0).isoformat(),
             "birth_jd": round(birth_jd, 6),
+            "time_zone": timezone_at(request.lat, request.lon) or "UTC",
             "crossings": {pair.key: pair_crossings(pair, birth_jd, birth_jd + request.days)
                           for pair in request.pairs},
         }

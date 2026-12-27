@@ -6,6 +6,7 @@ Changes to the `swisseph-api` image and its build. Older changes are in the pull
 
 - **New endpoint `/api/offset-crossings`.** For a birth and a list of pairs, it gives every exact instant in the days after birth at which one body stands a given number of degrees ahead of another moving body, or of a fixed longitude. No existing endpoint gave the exact moment of an aspect between two moving bodies, or the start of each lunar phase. Asked for by the app's admin secondary progression report, which turns the instants into life dates. The bisection the return search used now takes the offset as a function (`bisect_offset_crossing`), so both searches share it. Every existing answer is unchanged. A birthplace with no time zone gets 422 instead of a birth time read as UT.
   - **Tests.** New `test_offset_crossings.py`; `http_parity.py` sends the endpoint too.
+- **`/api/offset-crossings` also returns `time_zone`,** the birthplace's IANA zone, the same field `/api/return-chart` returns. The app's progression report shows its dates in that zone. Every instant is unchanged. **Tests.** `test_offset_crossings.py`.
 
 ## 2026-12-23
 
