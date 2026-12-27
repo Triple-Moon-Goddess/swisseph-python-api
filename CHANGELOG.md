@@ -2,6 +2,10 @@
 
 Changes to the `swisseph-api` image and its build. Older changes are in the pull requests and in TMG SOP 57 §5.
 
+## 2026-12-27
+
+- **`/api/return-chart` takes the return chart's node and place.** `node` is `true_node` (the default) or `mean_node`, and the response names the node by that key; the South Node is its opposite. `return_lat` with `return_lon` casts the return chart's angles and houses there instead of the birthplace, and a local `anchor_instant` is read in that place's zone. The response adds `return_time_zone`. The return moment, the period, the planets' longitudes, the aspect windows and the natal chart (True Node, birthplace) do not depend on either. Without the new fields every existing field is unchanged. Asked for by the app's admin return chart reports. **Tests.** `test_return_chart.py`; `http_parity.py` sends a request with both.
+
 ## 2026-12-26
 
 - **New endpoint `/api/offset-crossings`.** For a birth and a list of pairs, it gives every exact instant in the days after birth at which one body stands a given number of degrees ahead of another moving body, or of a fixed longitude. No existing endpoint gave the exact moment of an aspect between two moving bodies, or the start of each lunar phase. Asked for by the app's admin secondary progression report, which turns the instants into life dates. The bisection the return search used now takes the offset as a function (`bisect_offset_crossing`), so both searches share it. Every existing answer is unchanged. A birthplace with no time zone gets 422 instead of a birth time read as UT.
