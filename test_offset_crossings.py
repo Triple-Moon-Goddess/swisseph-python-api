@@ -79,6 +79,24 @@ def main():
     near("Moon trine natal Jupiter about January 2035", out, "moon-natal-jupiter", datetime(2035, 1, 15), 23)
     near("Moon trine Jupiter, both moving, about September 2034", out, "moon-jupiter", datetime(2034, 9, 15), 16)
 
+    print("== the progressed Ascendant and Midheaven (Naibod) ==")
+    opposition = [180]
+    angles = run([dict(key="asc-mars", body="ascendant", from_longitude=natal["mars"], offsets=opposition),
+                  dict(key="mc-pluto", body="midheaven", from_longitude=natal["pluto"], offsets=SQUARE)])
+    near("Ascendant opposite natal Mars, about 25 August 2026", angles, "asc-mars", datetime(2026, 8, 25), 14)
+    near("Midheaven square natal Pluto, about 7 January 2028", angles, "mc-pluto", datetime(2028, 1, 7), 14)
+    sky = server.birth_sky(server.swe.julday(1990, 1, 1, 17.0), BIRTH["lat"], BIRTH["lon"])
+    for angle in ("ascendant", "midheaven"):
+        at_birth = server.progressed_angle_lon(sky.jd, angle, sky)
+        check(f"the {angle} at birth is the natal one",
+              abs(server.wrap180(at_birth - chart["houses"][angle]["longitude"])) < 2e-6, f"{at_birth:.6f}")
+    crossing = angles["crossings"]["asc-mars"][0]["jd"]
+    check("the crossing is exact to a second of arc",
+          abs(server.wrap180(server.progressed_angle_lon(crossing, "ascendant", sky) - natal["mars"] - 180)) < 1 / 3600)
+    year = server.progressed_angle_lon(sky.jd + 1, "midheaven", sky)
+    armc_moved = (server.swe.cotrans((year, 0.0, 1.0), -sky.obliquity)[0] - sky.armc) % 360
+    check("one day is 0.98564733 degrees of ARMC", abs(armc_moved - 0.98564733) < 1e-6, f"{armc_moved:.8f}")
+
     print("== every instant really is exact ==")
     worst = 0.0
     for pair in pairs:
@@ -113,6 +131,8 @@ def main():
         ("both references", dict(pairs=[{**pair, "from_longitude": 1}])),
         ("a body measured from itself", dict(pairs=[{**pair, "from_body": "moon"}])),
         ("an unknown body", dict(pairs=[{**pair, "body": "vulcan"}])),
+        ("a progressed angle from a moving body", dict(pairs=[dict(key="a", body="ascendant", from_body="sun", offsets=[0])])),
+        ("a body measured from a progressed angle", dict(pairs=[{**pair, "from_body": "midheaven"}])),
         ("an offset of 360", dict(pairs=[{**pair, "offsets": [360]}])),
         ("nine offsets", dict(pairs=[{**pair, "offsets": list(range(9))}])),
         ("a longitude over 360", dict(pairs=[dict(key="a", body="moon", from_longitude=361, offsets=[0])])),
