@@ -70,6 +70,8 @@ def main():
     check("birth_ut is 17:00:00 UT", out["birth_ut"] == "1990-01-01T17:00:00", out["birth_ut"])
     check("birth_jd is that instant", abs(out["birth_jd"] - server.swe.julday(1990, 1, 1, 17.0)) < 1e-5)
 
+    check("birthplace time zone returned", out["time_zone"] == "America/New_York", out["time_zone"])
+
     print("== the expected progressions, as life dates ==")
     near("Saturn square natal Ascendant about July 2033", out, "saturn-asc", datetime(2033, 7, 15), 16)
     near("Moon sextile Uranus, both moving, about May 2035", out, "moon-uranus", datetime(2035, 5, 15), 16)
