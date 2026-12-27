@@ -28,7 +28,7 @@ from pydantic import BaseModel, field_validator, model_validator, ValidationErro
 import swisseph as swe
 from datetime import datetime, timedelta
 from functools import lru_cache
-from typing import Optional, List, Dict
+from typing import Optional, List, Dict, NamedTuple
 from timezonefinder import TimezoneFinder
 import pytz
 import os
@@ -2593,15 +2593,47 @@ def get_annual_transits(request: AnnualTransitsRequest, api_key: str = Security(
 # Built for the TMG secondary progression report: an exact aspect between two
 # progressed bodies or from a progressed body to a natal point, and the start of
 # each progressed lunar phase (Moon ahead of Sun by 45, 90, 135 ... degrees). The
-# day-for-a-year conversion to life dates is the caller's.
+# day-for-a-year conversion to life dates is the caller's. A pair may also start
+# from the progressed Ascendant or Midheaven (TMG Time Map report), whose days
+# after the birth are read as years of life, like every other pair here.
 
 OFFSET_CROSSINGS_DAYS_MAX = 400  # a birth in 1800 to a "today" in 2200, one day per year of life
 OFFSET_CROSSINGS_PAIRS_MAX = 200  # 45 body pairs measured three ways and 20 body-angle pairs is 155
 OFFSET_CROSSINGS_OFFSETS_MAX = 8  # the eight lunar phases
 
+# The Naibod method: the ARMC (the right ascension of the Midheaven) moves by the
+# Sun's mean daily motion for each year of life.
+NAIBOD_DEGREES_PER_YEAR = 0.98564733
+PROGRESSED_ANGLES = {"ascendant": 0, "midheaven": 1}  # each angle's place in swisseph's ascmc
+PROGRESSED_ANGLE_STEP_DAYS = 0.25
+
+
+class BirthSky(NamedTuple):
+    """What the progressed angles are worked out from: the birth instant, the
+    birthplace latitude, and the ARMC and true obliquity at birth, unrounded."""
+    jd: float
+    lat: float
+    armc: float
+    obliquity: float
+
+
+def birth_sky(birth_jd: float, lat: float, lon: float) -> BirthSky:
+    _, ascmc = swe.houses(birth_jd, lat, lon, HOUSE_SYSTEMS["equal"])
+    return BirthSky(birth_jd, lat, ascmc[2], true_obliquity(birth_jd))
+
+
+def progressed_angle_lon(jd: float, angle: str, birth: BirthSky) -> float:
+    """The progressed Ascendant or Midheaven, one day after birth being one year of
+    life. Equal houses are asked for because the two angles are the same in every
+    house system and equal houses exist at every latitude."""
+    armc = (birth.armc + NAIBOD_DEGREES_PER_YEAR * (jd - birth.jd)) % 360.0
+    _, ascmc = swe.houses_armc(armc, birth.lat, birth.obliquity, HOUSE_SYSTEMS["equal"])
+    return ascmc[PROGRESSED_ANGLES[angle]]
+
 
 class OffsetPair(BaseModel):
-    """`body` measured from `from_body` (moving) or `from_longitude` (fixed)."""
+    """`body` measured from `from_body` (moving) or `from_longitude` (fixed). A
+    progressed angle is measured from a fixed longitude only."""
     key: str
     body: str
     from_body: Optional[str] = None
@@ -2628,9 +2660,13 @@ class OffsetPair(BaseModel):
     def validate_measured_from(self):
         if (self.from_body is None) == (self.from_longitude is None):
             raise ValueError('give exactly one of from_body and from_longitude')
-        unknown = [b for b in (self.body, self.from_body) if b is not None and b not in INGRESS_PLANET_IDS]
-        if unknown:
-            raise ValueError(f"Known bodies are {sorted(INGRESS_PLANET_IDS)}; unknown: {unknown}")
+        if self.body in PROGRESSED_ANGLES and self.from_body is not None:
+            raise ValueError('a progressed angle is measured from from_longitude')
+        unknown = [b for b in (self.body, self.from_body)
+                   if b is not None and b not in INGRESS_PLANET_IDS and b not in PROGRESSED_ANGLES]
+        if unknown or self.from_body in PROGRESSED_ANGLES:
+            raise ValueError(f"Known bodies are {sorted(INGRESS_PLANET_IDS)}, and {sorted(PROGRESSED_ANGLES)} "
+                             f"as body only; given: {self.body}, {self.from_body}")
         if self.body == self.from_body:
             raise ValueError('body and from_body must differ')
         return self
@@ -2657,11 +2693,17 @@ class OffsetCrossingsRequest(NatalChartRequest):
         return v
 
 
-def pair_offset(jd: float, pair: OffsetPair, degrees_ahead: float) -> float:
+def pair_body_lon(jd: float, body: str, birth: BirthSky) -> float:
+    """The longitude at jd of a planet or of a progressed angle."""
+    if body in PROGRESSED_ANGLES:
+        return progressed_angle_lon(jd, body, birth)
+    return get_transit_lon(jd, INGRESS_PLANET_IDS[body])
+
+
+def pair_offset(jd: float, pair: OffsetPair, degrees_ahead: float, birth: BirthSky) -> float:
     """Signed distance of the pair from standing exactly `degrees_ahead` apart."""
-    reference = (get_transit_lon(jd, INGRESS_PLANET_IDS[pair.from_body])
-                 if pair.from_body is not None else pair.from_longitude)
-    return signed_offset(jd, INGRESS_PLANET_IDS[pair.body], reference + degrees_ahead)
+    reference = pair_body_lon(jd, pair.from_body, birth) if pair.from_body is not None else pair.from_longitude
+    return wrap180(pair_body_lon(jd, pair.body, birth) - (reference + degrees_ahead))
 
 
 def find_offset_crossings(offset, start_jd: float, end_jd: float, step: float) -> list:
@@ -2679,12 +2721,12 @@ def find_offset_crossings(offset, start_jd: float, end_jd: float, step: float) -
     return crossings
 
 
-def pair_crossings(pair: OffsetPair, start_jd: float, end_jd: float) -> list:
-    """The pair's crossings of each of its offsets, in time order."""
-    step = min(INGRESS_STEP_DAYS[b] for b in (pair.body, pair.from_body) if b is not None)
+def pair_crossings(pair: OffsetPair, birth: BirthSky, end_jd: float) -> list:
+    """The pair's crossings of each of its offsets from birth to end_jd, in time order."""
+    step = min(INGRESS_STEP_DAYS.get(b, PROGRESSED_ANGLE_STEP_DAYS) for b in (pair.body, pair.from_body) if b is not None)
     found = [{"offset": degrees, "jd": round(jd, 6)}
              for degrees in pair.offsets
-             for jd in find_offset_crossings(lambda j: pair_offset(j, pair, degrees), start_jd, end_jd, step)]
+             for jd in find_offset_crossings(lambda j: pair_offset(j, pair, degrees, birth), birth.jd, end_jd, step)]
     return sorted(found, key=lambda crossing: crossing["jd"])
 
 
@@ -2701,11 +2743,12 @@ def get_offset_crossings(request: OffsetCrossingsRequest, api_key: str = Securit
             raise HTTPException(status_code=422, detail="The birth time could not be converted to UT for this place")
         birth_jd = calculate_julian_day(request.birth_year, request.birth_month, request.birth_day,
                                         request.birth_hour, request.birth_min, request.lat, request.lon)
+        sky = birth_sky(birth_jd, request.lat, request.lon)
         return {
             "birth_ut": birth.utc.replace(tzinfo=None, microsecond=0).isoformat(),
             "birth_jd": round(birth_jd, 6),
             "time_zone": timezone_at(request.lat, request.lon) or "UTC",
-            "crossings": {pair.key: pair_crossings(pair, birth_jd, birth_jd + request.days)
+            "crossings": {pair.key: pair_crossings(pair, sky, birth_jd + request.days)
                           for pair in request.pairs},
         }
     except HTTPException:
