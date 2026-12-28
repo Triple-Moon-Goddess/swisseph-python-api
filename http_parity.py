@@ -54,6 +54,8 @@ def requests(natal):
                                    aspects={"Conjunction": 0, "Square": 90})),
         ("/api/return-chart", dict(BIRTH, anchor_instant="2026-10-24T12:00:00", anchor_local=True, body="venus", natal_positions=natal,
                                    node="mean_node", return_lat=51.5074, return_lon=-0.1278)),
+        ("/api/return-chart", dict(BIRTH, anchor_instant="2026-10-24T12:00:00", body="mercury", natal_positions=natal,
+                                   pass_rule="natal_motion")),
         ("/api/monthly-transits", dict(start_instant="2026-10-01T07:00:00")),
         ("/api/annual-transits", dict(BIRTH, start_instant="2026-09-13T07:00:00", sun_targets={"sun": natal["sun"]})),
         ("/api/lifetime-returns", dict(BIRTH, natal_positions=natal)),

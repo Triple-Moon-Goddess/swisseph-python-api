@@ -213,6 +213,68 @@ def main():
         except ValueError:
             check(f"{name} is refused", True)
 
+    print("Brady's rule (pass_rule natal_motion): retrograde at birth, the retrograde pass")
+    RULE = dict(pass_rule="natal_motion")
+
+    def pacific_day(iso):
+        # Every date asserted is in winter: Pacific is UT - 8 h.
+        y, m, d, _ = swe.revjul(iso_jd(iso) - 8 / 24.0)
+        return f"{y}-{m:02d}-{d:02d}"
+
+    # Lisa's dates, 2026-12-28 (Mercury is retrograde in this chart).
+    for anchor, first, chosen in (("2022-06-01T19:00:00", "2021-12-29", "2022-01-30"),
+                                  ("2029-06-01T19:00:00", "2028-12-27", "2029-01-16"),
+                                  ("2036-06-01T19:00:00", "2035-12-27", "2036-01-04")):
+        out = run("mercury", "current", anchor, **RULE)
+        moment = out["return"]["moment"]
+        check(f"Mercury: {chosen}, not {first}", pacific_day(moment) == chosen and pacific_day(out["return"]["passes"][0]) == first
+              and len(out["return"]["passes"]) == 3 and out["return"]["pass_rule"] == "natal_motion", moment)
+        check("the return chart is cast for that pass: Mercury on its degree and retrograde",
+              out["chart"]["planets"]["mercury"]["is_retro"]
+              and server.angle_separation(out["chart"]["planets"]["mercury"]["longitude"], NATAL["mercury"]) < 0.001)
+        houses, _ = server.calculate_houses_for_jd(iso_jd(moment), 40.7128, -74.0060, "placidus")
+        check("and so are its houses", server.angle_separation(out["chart"]["angles"]["ascendant"]["longitude"], houses["ascendant"]["longitude"]) < 0.02)
+        check("the period starts at that pass", out["period"]["start"] == moment)
+        before = run("mercury", "current", f"{first}T23:59:00", **RULE)
+        check("between the first and the retrograde pass the return before is still in effect, and ends at the retrograde pass",
+              abs(iso_jd(before["period"]["end"]) - iso_jd(moment)) < 2 / 86400.0, before["period"]["end"])
+        check("the first rule is unchanged", pacific_day(run("mercury", "current", anchor)["return"]["moment"]) == first)
+    check("asking for no rule is the first rule", run("mercury", "current", "2022-06-01T19:00:00") ==
+          run("mercury", "current", "2022-06-01T19:00:00", pass_rule="first"))
+
+    natal_retro = {b: server.is_retrograde(server.calculate_julian_day(1990, 1, 1, 12, 0, 40.7128, -74.0060), pid)
+                   for b, pid in server.INGRESS_PLANET_IDS.items()}
+    check("retrograde in this chart: Mercury, Venus, Jupiter; direct: the rest to Uranus",
+          [b for b in server.LIFETIME_RETURN_BODIES if natal_retro[b]] == ["mercury", "venus", "jupiter"], str(natal_retro))
+    birth_jd = server.calculate_julian_day(1990, 1, 1, 12, 0, 40.7128, -74.0060)
+    several = 0
+    for body in ["moon"] + server.LIFETIME_RETURN_BODIES:
+        pid, years = server.INGRESS_PLANET_IDS[body], 2 if body == "moon" else 90
+        period = server.RETURN_PERIOD_DAYS[body]
+        crossings = server.find_return_crossings(pid, NATAL[body], birth_jd, birth_jd + years * 365.25,
+                                                 server.RETURN_STEP_DAYS[body], departed=False)
+        events = server.group_return_passes(crossings, period)
+        several += sum(len(e) > 1 for e in events)
+        wrong = []
+        # The scan's last return can be cut short; the endpoint sees all of it.
+        for i, passes in enumerate(events[:-1] if body != "uranus" else events):
+            retro = [jd for jd in passes if server.is_retrograde(jd, pid)]
+            want = retro[0] if natal_retro[body] and len(passes) > 1 else passes[0]
+            mode = "first" if body == "uranus" else "current"
+            got = run(body, mode, server.jd_to_iso(want + 0.01), **RULE)
+            if abs(iso_jd(got["return"]["moment"]) - want) > 2 / 86400.0 or len(got["return"]["passes"]) != len(passes):
+                wrong.append((server.jd_to_iso(want), got["return"]["moment"]))
+        check(f"{body}: every return over {years} years is the right pass of the full set ({len(events)} returns)", not wrong, str(wrong[:3]))
+    check("some of those returns had more than one pass", several > 10, str(several))
+    out = run("sun", "current", "2026-10-11T19:00:00", **RULE)
+    again = run("sun", "current", "2025-06-01T19:00:00", **RULE)
+    check("a return reads the same to the second from another anchor", again["period"]["end"] == out["return"]["moment"])
+    try:
+        run("sun", "current", "2026-10-11T19:00:00", pass_rule="last")
+        check("an unknown rule is refused", False)
+    except ValueError:
+        check("an unknown rule is refused", True)
+
     if failures:
         print(f"\n{len(failures)} return-chart check(s) FAILED: {failures}")
         raise SystemExit(1)
