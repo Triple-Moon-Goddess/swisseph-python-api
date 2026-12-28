@@ -49,7 +49,7 @@ scripts/image.sh push <tag> triple-moon-goddess-dev    # under the one-hour push
 - `POST /api/orb-windows` - In-orb windows against natal points
 - `POST /api/longitudes` - Longitudes at UT instants
 - `POST /api/returns` - Planetary return cycles + return/transit charts
-- `POST /api/return-chart` - One body's return: moment, period, return chart, natal chart and the body's aspects to its own natal position. Optional `node` (`true_node`, the default, or `mean_node`) for the return chart, and `return_lat` with `return_lon` to cast its angles and houses somewhere other than the birthplace
+- `POST /api/return-chart` - One body's return: moment, period, return chart, natal chart and the body's aspects to its own natal position. Optional `node` (`true_node`, the default, or `mean_node`) for the return chart, and `return_lat` with `return_lon` to cast its angles and houses somewhere other than the birthplace. Optional `pass_rule` (`first`, the default, or `natal_motion`) for which pass is the return when there is more than one
 - `POST /api/monthly-transits` - Next new/full moon + next sign ingress per body (chart-free)
 - `POST /api/annual-transits` - One chart's transit year: Sun–angle conjunctions, eclipses, retrograde periods, outer-planet sign changes (natal houses)
 - `POST /api/offset-crossings` - Exact instants, in the days after a birth, at which a body (or the progressed Ascendant or Midheaven, by the Naibod method, from a fixed longitude only) stands a given number of degrees ahead of another body or a fixed longitude, with the birthplace's time zone (limits: 400 days, 200 pairs, 8 offsets a pair)

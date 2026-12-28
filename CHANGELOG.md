@@ -2,6 +2,10 @@
 
 Changes to the `swisseph-api` image and its build. Older changes are in the pull requests and in TMG SOP 57 §5.
 
+## 2026-12-28
+
+- **`/api/return-chart` can choose the return by Brady's rule.** New optional `pass_rule`: `first` (the default) is the first pass over the natal degree, as before; `natal_motion` is the retrograde pass when the body is retrograde at birth and that return has more than one pass, otherwise the first pass. The return moment, chart, houses and period follow the chosen pass, `passes` still lists every one, and `return.pass_rule` names the rule used. The choice is made from the full set of passes. Without the field every other value is unchanged. Asked for by the app's return chart and Time Map reports. **Tests.** `test_return_chart.py`; `http_parity.py` sends a request with it.
+
 ## 2026-12-27
 
 - **`/api/return-chart` takes the return chart's node and place.** `node` is `true_node` (the default) or `mean_node`, and the response names the node by that key; the South Node is its opposite. `return_lat` with `return_lon` casts the return chart's angles and houses there instead of the birthplace, and a local `anchor_instant` is read in that place's zone. The response adds `return_time_zone`. The return moment, the period, the planets' longitudes, the aspect windows and the natal chart (True Node, birthplace) do not depend on either. Without the new fields every existing field is unchanged. Asked for by the app's admin return chart reports. **Tests.** `test_return_chart.py`; `http_parity.py` sends a request with both.

@@ -1901,16 +1901,27 @@ def get_returns(request: ReturnsRequest, api_key: str = Security(verify_api_key)
 # instants and every exact hit inside it.
 #
 # Period modes:
-#   current  — the return in effect at anchor_instant: its first pass up to
-#              the next return's first pass. Before the first true return
-#              has happened, the first (upcoming) return is used instead.
+#   current  — the return in effect at anchor_instant: its return moment up
+#              to the next return's. Before the first true return has
+#              happened, the first (upcoming) return is used instead.
 #   first    — the first true return after birth, whatever the anchor
 #              (Uranus: the age-84 return — one per lifetime).
 
+#
+# Which pass is the return moment, when a return has more than one:
+#   first        — always the first pass (Lisa, 2026-10-11).
+#   natal_motion — Brady's rule (Lisa, 2026-12-28): the retrograde pass when the
+#                  body is retrograde at birth, otherwise the first pass.
+# The response names the rule it used, so a caller can tell it was followed.
+
 RETURN_CHART_PERIOD_MODES = ("current", "first")
+RETURN_PASS_RULES = ("first", "natal_motion")
 # Scan reach, in periods: enough to find the cycle in effect AND the next two
 # returns (the upcoming case needs return + following return).
 RETURN_CHART_BACK_PERIODS = 1.35
+# By natal_motion the moment can be weeks after the first pass, so the scan
+# starts a period earlier: the return in effect always has its full set of passes.
+RETURN_CHART_BACK_PERIODS_NATAL_MOTION = 2.35
 RETURN_CHART_AHEAD_PERIODS = 2.6
 # The aspects the report tracks, exact angles (Lisa: conjunction, sextile,
 # square, trine, opposition), and the orb they are "in" within.
@@ -1927,6 +1938,7 @@ class ReturnChartRequest(NatalChartRequest):
     anchor_instant: str
     body: str
     period_mode: str = "current"
+    pass_rule: str = "first"
     # True: anchor_instant is civil time at the birthplace (the report's run
     # date is read where the chart is cast), converted with the same zone
     # lookup as the birth time. False: anchor_instant is UT.
@@ -1962,6 +1974,13 @@ class ReturnChartRequest(NatalChartRequest):
     def validate_rc_mode(cls, v):
         if v not in RETURN_CHART_PERIOD_MODES:
             raise ValueError(f"period_mode must be one of {RETURN_CHART_PERIOD_MODES}")
+        return v
+
+    @field_validator('pass_rule')
+    @classmethod
+    def validate_rc_pass_rule(cls, v):
+        if v not in RETURN_PASS_RULES:
+            raise ValueError(f"pass_rule must be one of {RETURN_PASS_RULES}")
         return v
 
     @field_validator('natal_positions')
@@ -2017,38 +2036,58 @@ class ReturnChartRequest(NatalChartRequest):
         return self.return_lat, self.return_lon
 
 
+def is_retrograde(jd: float, planet_id: int) -> bool:
+    return returns_body_state(jd, planet_id)[1] < 0
+
+
+def refined_crossing(jd: float, planet_id: int, target_lon: float) -> float:
+    """A found crossing to well under a second, so the same return reads the
+    same time whatever instant its scan started from."""
+    def offset(j):
+        return signed_offset(j, planet_id, target_lon)
+    lo, hi = jd - 2e-5, jd + 2e-5
+    return bisect_offset_crossing(lo, hi, offset, tol=1e-9) if is_offset_crossing(offset(lo), offset(hi)) else jd
+
+
+def return_moment(passes: list, pass_rule: str, planet_id: int, target_lon: float, birth_jd: float) -> float:
+    """The pass that is the return, from a return's full set of passes (RETURN_PASS_RULES)."""
+    if pass_rule == "first":
+        return passes[0]
+    retrograde = [jd for jd in passes if is_retrograde(jd, planet_id)] if is_retrograde(birth_jd, planet_id) else []
+    chosen = retrograde[0] if len(passes) > 1 and retrograde else passes[0]
+    return refined_crossing(chosen, planet_id, target_lon)
+
+
 def return_chart_period(request, planet_id: int, target_lon: float, anchor_jd: float, birth_jd: float) -> dict:
     """The return moment, its passes, and the period [start, end) per the
-    request's period_mode (see the section comment)."""
+    request's period_mode and pass_rule (see the section comment)."""
     body = request.body
     period = RETURN_PERIOD_DAYS[body]
     step = RETURN_STEP_DAYS[body]
 
-    if request.period_mode == "first":
-        crossings = find_return_crossings(planet_id, target_lon, birth_jd,
-                                          birth_jd + RETURN_CHART_AHEAD_PERIODS * period, step, departed=False)
-        events = group_return_passes(crossings, period)
-        if len(events) < 2:
-            raise ValueError(f"{body}: the first return and the one after it were not both found")
-        return {"moment": events[0][0], "passes": events[0], "start": events[0][0],
-                "end": events[1][0], "upcoming": events[0][0] > anchor_jd}
+    def returns_between(start_jd: float, end_jd: float) -> list:
+        """(moment, passes) of every return in the scan."""
+        crossings = find_return_crossings(planet_id, target_lon, start_jd, end_jd, step, departed=start_jd > birth_jd)
+        return [(return_moment(passes, request.pass_rule, planet_id, target_lon, birth_jd), passes)
+                for passes in group_return_passes(crossings, period)]
 
-    search_start = max(birth_jd, anchor_jd - RETURN_CHART_BACK_PERIODS * period)
-    crossings = find_return_crossings(planet_id, target_lon, search_start,
-                                      anchor_jd + RETURN_CHART_AHEAD_PERIODS * period, step,
-                                      departed=search_start > birth_jd)
-    events = group_return_passes(crossings, period)
-    prev_events = [e for e in events if e[0] <= anchor_jd]
-    next_events = [e for e in events if e[0] > anchor_jd]
-    if prev_events:
-        current, following, upcoming = prev_events[-1], next_events[0] if next_events else None, False
+    if request.period_mode == "first":
+        found = returns_between(birth_jd, birth_jd + RETURN_CHART_AHEAD_PERIODS * period)
+        if len(found) < 2:
+            raise ValueError(f"{body}: the first return and the one after it were not both found")
+        current, following, upcoming = found[0], found[1], found[0][0] > anchor_jd
     else:
-        current = next_events[0] if next_events else None
-        following = next_events[1] if len(next_events) > 1 else None
-        upcoming = True
-    if current is None or following is None:
-        raise ValueError(f"{body}: the return in effect and the one after it were not both found")
-    return {"moment": current[0], "passes": current, "start": current[0], "end": following[0], "upcoming": upcoming}
+        back = RETURN_CHART_BACK_PERIODS if request.pass_rule == "first" else RETURN_CHART_BACK_PERIODS_NATAL_MOTION
+        found = returns_between(max(birth_jd, anchor_jd - back * period), anchor_jd + RETURN_CHART_AHEAD_PERIODS * period)
+        past = [r for r in found if r[0] <= anchor_jd]
+        ahead = [r for r in found if r[0] > anchor_jd]
+        upcoming = not past
+        in_effect_on = past[-1:] + ahead
+        if len(in_effect_on) < 2:
+            raise ValueError(f"{body}: the return in effect and the one after it were not both found")
+        current, following = in_effect_on[:2]
+    moment, passes = current
+    return {"moment": moment, "passes": passes, "start": moment, "end": following[0], "upcoming": upcoming}
 
 
 # Edge tolerance for an exact hit at a window or period edge: the crossing
@@ -2184,6 +2223,7 @@ def get_return_chart(request: ReturnChartRequest, api_key: str = Security(verify
                 "moment": jd_to_iso(period["moment"]),
                 "passes": [jd_to_iso(jd) for jd in period["passes"]],
                 "upcoming": period["upcoming"],
+                "pass_rule": request.pass_rule,
             },
             "period": {"start": jd_to_iso(start_jd), "end": jd_to_iso(end_jd)},
             "chart": {
